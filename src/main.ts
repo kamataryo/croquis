@@ -188,8 +188,43 @@ function typeText(e: PointerEvent, color: string) {
   input.focus()
 }
 
+// ---- 拡大と移動 ----
+
+// 図のレイヤーの大きさと位置を変えるだけ。transform を使わないので、getScreenCTM も線の太さもそのまま合う。
+// (cx, cy) の下にある点を、k 倍に拡大しながら (dx, dy) だけ動かす
+let zoom = 1, vx = 0, vy = 0
+function zoomAt(cx: number, cy: number, k: number, dx = 0, dy = 0) {
+  const r = stage.getBoundingClientRect()
+  const z = Math.min(16, Math.max(1, zoom * k))
+  const fit = (v: number, size: number) => Math.min(0, Math.max(size * (1 - z), v)) // 図の外は見せない
+  const px = cx - r.left, py = cy - r.top
+  vx = fit(px + dx - ((px - vx) * z) / zoom, stage.clientWidth)
+  vy = fit(py + dy - ((py - vy) * z) / zoom, stage.clientHeight)
+  zoom = z
+  stage.style.cssText = `--z:${zoom};--x:${vx}px;--y:${vy}px`
+}
+// トラックパッドのピンチは ctrl 付きの wheel として届く（Chrome・Firefox）。2 本指のスクロールは移動
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault() // ページ全体の拡大やスクロールにしない
+  if (e.ctrlKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY / 100))
+  else zoomAt(e.clientX, e.clientY, 1, -e.deltaX, -e.deltaY)
+}, { passive: false })
+// タッチは 1 本指で描き、2 本指でピンチ
+const touches = new Map<number, PointerEvent>()
+const pinch = () => {
+  const [a, b] = [...touches.values()]
+  return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+}
+
 stage.onpointerdown = (e) => {
   if (current == null || e.button || e.target instanceof HTMLInputElement) return
+  if (e.pointerType === 'touch') touches.set(e.pointerId, e)
+  if (touches.size > 1) {
+    // 2 本目の指が来たら、1 本目で描きかけた線は捨てる
+    el?.remove()
+    el = null
+    return
+  }
   const o = opt()
   if (o.tool === 'text') {
     e.preventDefault() // 既定の動作に任せると、出したばかりの入力欄からフォーカスが外れる
@@ -206,6 +241,12 @@ stage.onpointerdown = (e) => {
   pts = [pos(e)]
 }
 stage.onpointermove = (e) => {
+  if (touches.size > 1 && touches.has(e.pointerId)) {
+    const a = pinch()
+    touches.set(e.pointerId, e)
+    const b = pinch()
+    return zoomAt(a.x, a.y, b.d / a.d, b.x - a.x, b.y - a.y)
+  }
   if (!el) return
   const p = pos(e)
   if (el.tagName !== 'path') {
@@ -221,7 +262,8 @@ stage.onpointermove = (e) => {
   }
   if (!el.parentNode) sketch.append(el) // 動かさないクリックでは何も残さない
 }
-stage.onpointerup = stage.onpointercancel = () => {
+stage.onpointerup = stage.onpointercancel = (e) => {
+  touches.delete(e.pointerId)
   if (el?.parentNode) saveSketch()
   el = null
 }
