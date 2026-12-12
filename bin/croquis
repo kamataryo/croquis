@@ -5,9 +5,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const BASE = 'http://127.0.0.1:5199'
+const API = BASE + '/__croquis/api'
 // PATH に置いたシンボリックリンクから呼ばれても、リポジトリの場所を引けるようにする
 const root = path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), '..')
-const status = () => fetch(BASE + '/api/status').then((r) => r.json()).catch(() => null)
+const status = () => fetch(API + '/status').then((r) => r.json()).catch(() => null)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const [cmd, n = ''] = process.argv.slice(2)
@@ -21,7 +22,7 @@ if (!['open', 'start', 'wait'].includes(cmd) || !/^\d*$/.test(n)) {
 
 if (cmd === 'wait') {
   // ヘッダーを付けて、待っていることをサーバーに知らせる（ビューアに表示される）
-  const get = (p) => fetch(`${BASE}/api/${p}`, { headers: { 'X-Croquis-Wait': '1' } }).then((r) => r.json())
+  const get = (p) => fetch(`${API}/${p}`, { headers: { 'X-Croquis-Wait': '1' } }).then((r) => r.json())
   for (;;) {
     let fbs
     try {
@@ -68,4 +69,9 @@ if (!s) {
 if (cmd === 'start') process.exit(0)
 // 1 クロッキー = 1 タブ。もう開いていれば、タブを増やさない（図の更新は、開いているタブに自動で出る）
 if (n && s.open.includes(Number(n))) console.log(`クロッキー ${n} のタブはすでに開いています`)
-else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [`${BASE}/#${n}`], { stdio: 'inherit' })
+else {
+  // 枠つきのクロッキーは、アプリのオリジンで開く（同じオリジンでないと、ビューアが iframe の中を読めない）
+  const c = n && (await fetch(`${API}/croquis/${n}`).then((r) => r.json()).catch(() => null))
+  const origin = c?.meta?.frames?.base ? new URL(c.meta.frames.base).origin : BASE
+  spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [`${origin}/__croquis/#${n}`], { stdio: 'inherit' })
+}

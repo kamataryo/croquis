@@ -1,8 +1,11 @@
 import fs from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 
 const PORT = 5199
+// ビューアと API を置くパス。アプリの nginx が同じパスでここへ流せば、ビューアをアプリと同じオリジンで開ける（compose.croquis.yaml）
+const BASE = '/__croquis/'
 // タブを閉じてから消すまでの猶予。リロードや、閉じたタブを開き直す（Cmd+Shift+T）のを待つ。CROQUIS_GRACE_MS はテスト用
 const GRACE = Number(process.env.CROQUIS_GRACE_MS ?? 60_000)
 // 閉じた合図が来なかったもの（一度も開かなかった、ブラウザが落ちた）は、最後に触ってからこれだけたったら消す
@@ -29,9 +32,11 @@ function croquis(): Plugin {
       const views = new Map<any, number>() // socket → そのタブが表示しているクロッキー
       const viewed = (id: number) => [...views.values()].includes(id)
       const closed = new Set<number>() // 閉じた合図が来て、まだ開き直されていないもの
+      const anchors = new Map<number, unknown>() // ビューアが知らせてきた、アンカーの状態（メモリの中だけ）
       const remove = (id: number) => {
         fs.rmSync(dir(id), { recursive: true, force: true })
         closed.delete(id)
+        anchors.delete(id)
       }
       // 猶予のあと、開き直されておらず、未読のフィードバックもなければ消す。
       // 未読があるうちは Claude がこれから直すので残し、既読になったときにもう一度ここへ来る
@@ -63,6 +68,9 @@ function croquis(): Plugin {
       server.ws.on('croquis:sketch', ({ id, svg }) => {
         if (exists(id)) fs.writeFileSync(path.join(dir(id), 'sketch.svg'), String(svg))
       })
+      server.ws.on('croquis:anchors', ({ id, anchors: a }) => {
+        if (exists(id)) anchors.set(Number(id), a)
+      })
       server.ws.on('croquis:feedback', ({ items }, client) => {
         const d = new Date()
         const p = (n: number) => String(n).padStart(2, '0')
@@ -89,7 +97,7 @@ function croquis(): Plugin {
       })
 
       // ---- HTTP API（Claude 用）----
-      server.middlewares.use('/api', async (req, res) => {
+      const handle = async (req: IncomingMessage, res: ServerResponse) => {
         const send = (code: number, body: unknown) => {
           res.statusCode = code
           res.setHeader('Content-Type', 'application/json')
@@ -120,10 +128,10 @@ function croquis(): Plugin {
             if (m === 'GET')
               return send(200, ids().map((id) => ({ id, ...readJson(path.join(dir(id), 'meta.json'), {}) })))
             if (m === 'POST') {
-              const { title } = await body()
+              const { title, frames } = await body()
               const id = (ids().at(-1) ?? 0) + 1
               fs.mkdirSync(dir(id))
-              writeJson(path.join(dir(id), 'meta.json'), { title: title ?? `croquis ${id}`, createdAt: new Date().toISOString() })
+              writeJson(path.join(dir(id), 'meta.json'), { title: title ?? `croquis ${id}`, createdAt: new Date().toISOString(), frames })
               // drawing.svg はここでは作らない。Claude が Read なしで Write できるように
               return send(201, { id, drawingPath: path.join(dir(id), 'drawing.svg') })
             }
@@ -142,9 +150,10 @@ function croquis(): Plugin {
                   drawing: read(drawingPath), sketch: read(path.join(dir(id), 'sketch.svg')),
                 })
               if (m === 'PUT') {
-                const { title, drawing } = await body()
+                const { title, drawing, frames } = await body()
                 if (drawing != null) fs.writeFileSync(drawingPath, String(drawing))
-                if (title != null) writeJson(meta, { ...readJson(meta, {}), title })
+                if (title != null || frames != null)
+                  writeJson(meta, { ...readJson(meta, {}), ...(title != null && { title }), ...(frames != null && { frames }) })
                 return send(200, { id: Number(id) })
               }
               if (m === 'DELETE') {
@@ -173,6 +182,9 @@ function croquis(): Plugin {
               }
             }
 
+            // アンカーの相手が見つかっているか。ビューアがまだ知らせてきていなければ null
+            if (seg.length === 3 && seg[2] === 'anchors' && m === 'GET') return send(200, anchors.get(Number(id)) ?? null)
+
             // タブが閉じられた（ブラウザが pagehide で sendBeacon する）。リロードでも来るので、猶予を置いてから消す
             if (seg.length === 3 && seg[2] === 'close' && m === 'POST') {
               closed.add(Number(id))
@@ -185,12 +197,15 @@ function croquis(): Plugin {
         } catch (e) {
           send(e instanceof SyntaxError ? 400 : 500, { error: String(e) })
         }
-      })
+      }
+      // '/api' は、base を付ける前の版のスキルや CLI のために残す
+      for (const p of [BASE + 'api', '/api']) server.middlewares.use(p, handle)
     },
   }
 }
 
 export default defineConfig({
+  base: BASE,
   // localhost 専用。host と allowedHosts は緩めない
   server: { host: '127.0.0.1', port: PORT, strictPort: true },
   plugins: [croquis()],

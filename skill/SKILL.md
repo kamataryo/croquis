@@ -5,7 +5,7 @@ description: SVG の図（クロッキー）を描いてローカルのブラウ
 
 # croquis
 
-図は `drawing.svg` というファイルに書く。ブラウザのビューアが自動で更新される。API は `http://127.0.0.1:5199/api`。
+図は `drawing.svg` というファイルに書く。ブラウザのビューアが自動で更新される。API は `http://127.0.0.1:5199/__croquis/api`。
 
 クロッキー 1 つが、ブラウザのタブ 1 つになる。**ユーザーがタブを閉じると、そのクロッキーは消える**（後片付けは自動なので、こちらで削除しなくてよい）。前に描いた図を直そうとして 404 が返ったら、もう閉じられている。新しく作り直す。
 
@@ -15,7 +15,7 @@ API が応答しない（connection refused）ときは、先に `croquis start`
 
 1. 作成する。返ってくる `drawingPath` が書き込み先
    ```sh
-   curl -s -X POST http://127.0.0.1:5199/api/croquis -d '{"title":"認証フロー"}'
+   curl -s -X POST http://127.0.0.1:5199/__croquis/api/croquis -d '{"title":"認証フロー"}'
    # → {"id":3,"drawingPath":"/…/.croquis/3/drawing.svg"}
    ```
 2. `drawingPath` に SVG を Write する
@@ -59,9 +59,63 @@ API が応答しない（connection refused）ときは、先に `croquis start`
 3. `drawing.svg` を修正する
 4. 既読にする（フィードバックが届いたクロッキーごとに）
    ```sh
-   curl -s -X DELETE http://127.0.0.1:5199/api/croquis/3/feedback
+   curl -s -X DELETE http://127.0.0.1:5199/__croquis/api/croquis/3/feedback
    ```
 5. もう一度 `croquis wait` をバックグラウンドで実行して、次のフィードバックを待つ。必ず 4 の既読のあとに行う（未読が残っていると、すぐに終了してしまう）。ユーザーが「これで OK」と締めたときや、緑の印だけで直すところがなかったときは、待たずに終える
+
+## アプリの画面に重ねる（枠）
+
+動いているアプリの画面を iframe で並べ、その上に図と赤ペンを重ねられる。画面を見比べながら説明するとき、ユーザーに画面の上へ赤ペンを入れてもらうときに使う。
+
+1. `frames` を付けて作成する。`base` はアプリのオリジン。列ごとに `width`（px。省くと残り全部）と、縦に積む `panes`（`id`・`title`・`path`）を書く
+   ```sh
+   curl -s -X POST http://127.0.0.1:5199/__croquis/api/croquis -d '{"title":"依頼の確認","frames":{"base":"http://localhost:5080","columns":[
+     {"width":390,"panes":[{"id":"portal","title":"ポータル：依頼詳細","path":"/requests/12/"}]},
+     {"panes":[{"id":"admin","title":"管理画面：依頼詳細","path":"/admin/requests/12"}]}]}}'
+   ```
+2. `croquis open 3`。`base` のオリジンの `/__croquis/#3` が開く
+3. 枠を変えるときは `PUT /api/croquis/{n}` に `{"frames": …}` を渡す。`path` が変わった枠だけが移動し、ほかの枠は読み込み直さない
+
+- **アプリの側の準備**：アプリの nginx が `/__croquis/` をビューアへ流している必要がある（リポジトリの `compose.croquis.yaml` を `docker compose -f` で重ねる）。流していないと 2 で 404 になる。そのときは `http://127.0.0.1:5199/__croquis/#3` を開けば、枠は並ぶ（ビューアが枠の中を読めないので、フィードバックの `url` と、赤ペン中のスクロールは効かない）
+- 図（`drawing.svg`）の座標は、ビューアの表示領域の px になる。`viewBox` は無視される。そのまま置いた要素は、スクロールや窓の大きさでずれるので、**画面を指す要素には必ずアンカーを付ける**（次の節）
+- ツールの「操作」（枠つきのときだけ出る。はじめはこれ）を選んでいる間は、下の画面をそのまま触れる。ペンに持ち替えると描ける
+- ユーザーの赤ペンも、描いた場所の下にある画面の要素に結び付いて、スクロールに付いていく（枠をまたいで描いた印は、その場に残る）
+- フィードバックの `marks[]` に、画面の情報が加わる。**どの画面のどの要素への指摘かは、まずここで読む**
+  - `frame`：印がある枠の `id`。`url`：その枠がいま開いているページ
+  - `dom[]`：印に囲まれた画面の要素（半分以上が印の bbox に入っているもののうち、いちばん外側。10 個まで）
+  - `anchor`：印が結び付いている要素（印の中心の下。矢印は先端の下）。囲めていない小さな印や矢印では、こちらを見る
+  - 要素は `{selector, text, html}`。`text` は中の文字（80 字まで）、`html` は開始タグ。`selector` は位置で書いた XPath なので、コードを探すときは `text` とクラス名を使う
+- `snapshotPath` の PNG に、画面の中身は写らない（枠の位置と見出しだけ）。中身は `url` を開いて確かめる
+
+### アンカー
+
+図の要素を、枠の中の画面の要素に結び付ける。スクロールしても、レイアウトが変わっても付いていく。枠の外へ出た分は切り取られる。
+
+```svg
+<!-- 画面の要素を囲む：<rect> に data-fit（数字は余白の px）。x・y・幅・高さはビューアが書く -->
+<rect id="p-status" data-frame="portal" data-anchor="text=シッター手配中" data-fit="4" fill="none" stroke="#c2410c" stroke-width="2"/>
+
+<!-- 画面の要素のそばに置く：data-at の点が原点 (0,0) になる。中は原点からの相対で書く -->
+<g id="p-note" data-frame="portal" data-anchor="text=シッター手配中" data-at="bottom">
+  <text x="0" y="24" text-anchor="middle" font-size="13" fill="#c2410c">ここが未確定</text>
+</g>
+
+<!-- 図の 2 つの要素を線で結ぶ。枠をまたげる。d はビューアが書く -->
+<path id="same" data-from="p-status" data-to="a-status" fill="none" stroke="#c2410c" stroke-width="2"/>
+```
+
+- `data-frame`：枠の `id`。必須
+- `data-anchor`：相手の要素。CSS セレクタ、`text=文字`（その文字を含む、いちばん内側の最初の要素）、`xpath=…` のどれか。同じ文字が何度も出る画面では、`xpath=//tr[contains(., "山田")]//td[3]` のように絞る。省くと、枠そのものが相手になる（枠に固定した注記）
+- `data-at`：`top-left`（既定）・`top`・`top-right`・`left`・`center`・`right`・`bottom-left`・`bottom`・`bottom-right`
+- `data-url`：枠がそのパスを開いている間だけ出す（`/requests/12/`。末尾に `*` で前方一致）。ほかのページで同じ文字に付いてしまうのを防ぐ
+- アンカーを付ける要素は、図のいちばん上の階層に置く。`transform` はビューアが上書きする
+- `data-from`・`data-to` は図の要素の `id`。線は 2 つの箱の縁から縁へ引かれる。矢じりは `marker-end` で付ける。端の要素が枠の外へスクロールしたら、線は枠の縁で止まる
+- **書いたら、相手が見つかったかを確かめる**。タブが裏にある間は更新されない
+  ```sh
+  curl -s http://127.0.0.1:5199/__croquis/api/croquis/3/anchors
+  # → [{"id":"p-status","frame":"portal","anchor":"text=シッター手配中","state":"ok"}, …]　タブが開いていなければ null
+  ```
+  `state`：`ok`、`offscreen`（あるが、スクロールで枠の外）、`not-found`（無いか非表示）、`other-page`（`data-url` と違うページ）、`no-frame`（枠の id が違う）、`unreadable`（ビューアが枠の中を読めない。アプリのオリジンで開いていない）、`bad-selector`。見つからない図は隠され、枠の見出しに「外れた図 n」と出る
 
 ## 色と線種の約束
 

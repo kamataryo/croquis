@@ -12,7 +12,7 @@ const server = await createServer({ server: { port: 5198 }, logLevel: 'silent' }
 await server.listen()
 
 const call = async (method, p, body, headers) => {
-  const r = await fetch('http://127.0.0.1:5198/api/' + p, { method, headers, body: body && JSON.stringify(body) })
+  const r = await fetch('http://127.0.0.1:5198/__croquis/api/' + p, { method, headers, body: body && JSON.stringify(body) })
   return [r.status, await r.json()]
 }
 
@@ -30,6 +30,17 @@ try {
   assert.deepEqual((await call('GET', 'croquis'))[1].map((c) => [c.id, c.title]), [[id, '改題']])
 
   assert.deepEqual((await call('GET', 'status'))[1], { open: [], waiting: false, processing: false })
+  // base を付ける前のパスでも応える
+  assert.equal((await fetch('http://127.0.0.1:5198/api/status')).status, 200)
+
+  // 枠（iframe で並べる画面）は meta に入る。作るときにも、あとからでも渡せる
+  const frames = { base: 'http://localhost:5080', columns: [{ width: 390, panes: [{ id: 'portal', path: '/' }] }] }
+  const [, { id: fid }] = await call('POST', 'croquis', { frames })
+  assert.deepEqual((await call('GET', `croquis/${fid}`))[1].meta.frames, frames)
+  await call('PUT', `croquis/${fid}`, { frames: { ...frames, base: 'http://localhost:3000' } })
+  const [, { meta }] = await call('GET', `croquis/${fid}`)
+  assert.deepEqual([meta.frames.base, meta.title], ['http://localhost:3000', `croquis ${fid}`])
+  await call('DELETE', `croquis/${fid}`)
   // croquis wait はヘッダーを付けて聞きに来る。それで「待っている」になる
   await call('GET', 'croquis', undefined, { 'X-Croquis-Wait': '1' })
   assert.equal((await call('GET', 'status'))[1].waiting, true)
@@ -44,14 +55,18 @@ try {
   assert.deepEqual((await call('GET', `croquis/${id}/feedback`))[1], [])
 
   // まとめて送ったフィードバックが、1 通で全部書かれる（ブラウザの代わりに Vite の ws へ直接送る）
-  const ws = new WebSocket(`ws://127.0.0.1:5198/?token=${server.config.webSocketToken}`, 'vite-hmr')
+  const ws = new WebSocket(`ws://127.0.0.1:5198/__croquis/?token=${server.config.webSocketToken}`, 'vite-hmr')
   await new Promise((ok, ng) => Object.assign(ws, { onopen: ok, onerror: ng }))
   const saved = new Promise((ok) => (ws.onmessage = (e) => JSON.parse(e.data).event === 'croquis:saved' && ok(JSON.parse(e.data).data)))
   const items = [{ croquis: id, comment: 'a', marks: [] }, { croquis: id, comment: 'b', marks: [] }, { croquis: 999, comment: 'x' }]
   const wsSend = (event, data) => ws.send(JSON.stringify({ type: 'custom', event, data }))
+  // アンカーの状態は、ビューアが知らせてきたものをそのまま返す。知らせが来るまでは null
+  assert.equal((await call('GET', `croquis/${id}/anchors`))[1], null)
+  wsSend('croquis:anchors', { id, anchors: [{ id: 'a', frame: 'portal', anchor: 'text=確定', state: 'ok' }] })
   wsSend('croquis:feedback', { items })
   assert.equal((await saved).ids.length, 2)
   assert.deepEqual((await call('GET', `croquis/${id}/feedback`))[1].map((f) => f.comment), ['a', 'b'])
+  assert.equal((await call('GET', `croquis/${id}/anchors`))[1][0].state, 'ok')
   // croquis wait が受け取ってから既読にするまでは「処理中」
   await call('GET', `croquis/${id}/feedback`, undefined, { 'X-Croquis-Wait': '1' })
   assert.deepEqual([(await call('GET', 'status'))[1]].map((s) => [s.waiting, s.processing]), [[false, true]])
@@ -61,7 +76,7 @@ try {
   // 守り：ほかのサイトからの呼び出し、数字でない id、壊れた JSON
   assert.equal((await call('POST', 'croquis', {}, { Origin: 'https://evil.example' }))[0], 403)
   assert.equal((await call('GET', 'croquis/..%2F..'))[0], 404)
-  const bad = await fetch('http://127.0.0.1:5198/api/croquis', { method: 'POST', body: '{' })
+  const bad = await fetch('http://127.0.0.1:5198/__croquis/api/croquis', { method: 'POST', body: '{' })
   assert.equal(bad.status, 400)
 
   // 後片付け：タブが閉じた合図のあと、猶予を過ぎたら消える

@@ -1,0 +1,41 @@
+# アプリの nginx に /__croquis/ を足して、croquis のビューアをアプリと同じオリジンで配る。
+# 同じオリジンでないと、ビューアは iframe の中の DOM を読めない（アンカーが効かない）。
+#
+#   docker compose -f docker-compose.yaml -f /path/to/croquis/compose.croquis.yaml up -d
+#   → http://localhost:<アプリのポート>/__croquis/#<n>
+#
+# 前提：サービス名が nginx、設定が /etc/nginx/nginx.conf、server の中に「location / {」がある。
+# アプリの設定ファイルは書き換えない。起動のときに写しを作り、「location / {」の前に include を差し込む。
+
+configs:
+  croquis_location:
+    content: |
+      location ^~ /__croquis/ {
+          # アプリのポートが LAN に公開されていても、croquis は手元のブラウザからだけ通す（croquis の API に認証はない）。
+          # Host を偽った curl までは防げない
+          if ($$http_host !~ "^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$$") {
+              return 403;
+          }
+          proxy_pass http://host.docker.internal:5199;
+          proxy_http_version 1.1;
+          # Vite の allowedHosts と、croquis の API の Origin 検査は Host を見る
+          proxy_set_header Host $$http_host;
+          # HMR の WebSocket（図の更新、赤ペン、フィードバック）
+          proxy_set_header Upgrade $$http_upgrade;
+          proxy_set_header Connection "upgrade";
+      }
+
+services:
+  nginx:
+    configs:
+      - source: croquis_location
+        target: /etc/nginx/croquis.location.conf
+    # Docker Desktop では無くても引ける。Linux 用
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    command:
+      - sh
+      - -c
+      - >-
+        sed '/^ *location \/ {/i include /etc/nginx/croquis.location.conf;' /etc/nginx/nginx.conf > /tmp/nginx.conf
+        && exec nginx -c /tmp/nginx.conf -g 'daemon off;'

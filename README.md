@@ -17,11 +17,11 @@ mkdir -p ~/.claude/skills/croquis && cp skill/SKILL.md ~/.claude/skills/croquis/
 
 ## 使い方
 
-`/croquis` スキルなどを通して Claude Code に「図にして」と頼むと、スキルが図を描いてビューア（`http://127.0.0.1:5199`）を開きます。
+`/croquis` スキルなどを通して Claude Code に「図にして」と頼むと、スキルが図を描いてビューア（`http://127.0.0.1:5199/__croquis/`）を開きます。
 フィードバック機能付き。
 「キューに追加」で複数のフィードバックをためておくと、「送る」で一度に届きます。
 
-クロッキー 1 つが、ブラウザのタブ 1 つになります（`http://127.0.0.1:5199/#3`）。**タブを閉じると、そのクロッキーは 1 分後に消えます。**
+クロッキー 1 つが、ブラウザのタブ 1 つになります（`http://127.0.0.1:5199/__croquis/#3`）。**タブを閉じると、そのクロッキーは 1 分後に消えます。**
 
 - リロードでは消えません。間違えて閉じたときは、1 分以内に開き直せば（Cmd+Shift+T）残ります
 - 未読のフィードバックがあるクロッキーは、Claude が読み終わるまで残ります
@@ -33,6 +33,17 @@ mkdir -p ~/.claude/skills/croquis && cp skill/SKILL.md ~/.claude/skills/croquis/
 - `croquis open [n]`：クロッキー n のタブを開きます。n を省くと、空のクロッキーを作って開きます（下絵を描いて送るとき）
 - `croquis start`：サーバーを起動するだけ
 - `croquis wait [n]`：フィードバックが届くまで待って内容を出力します。Claude がバックグラウンドで実行しておくと、「送る」を押すだけで Claude が読みに来ます。待っていないときは、送ったあと Claude に「フィードバックした」と伝えてください
+
+## アプリの画面に重ねる
+
+動いているアプリの画面を iframe で並べて、その上に図と赤ペンを重ねられます（クロッキーを作るときに `frames` を渡します。書き方は [skill/SKILL.md](skill/SKILL.md)）。
+
+ビューアが iframe の中を読めるように、ビューアをアプリと同じオリジンで開きます。アプリの nginx に `/__croquis/` を足す compose の override を用意しています。アプリの設定ファイルは書き換えません。
+
+```sh
+docker compose -f docker-compose.yaml -f /path/to/croquis/compose.croquis.yaml up -d
+# → http://localhost:<アプリのポート>/__croquis/#3
+```
 
 ## その他
 

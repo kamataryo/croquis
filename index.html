@@ -34,13 +34,25 @@
       .sw { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); }
 
       /* 図は白地の前提で描かれる。ダークモードでは図のレイヤーだけ明るさを反転して（色相は保つ）、黒地に明るい文字にする。
-         赤ペンのレイヤーは反転しないので、選んだ色のまま出る。Claude に送る PNG は白地のまま */
+         赤ペンのレイヤーは反転しないので、選んだ色のまま出る。Claude に送る PNG は白地のまま。
+         枠つき（下がアプリの画面）のときは、アプリが反転しないので図も反転しない */
       @media (prefers-color-scheme: dark) {
-        #stage > svg:first-child { filter: invert(1) hue-rotate(180deg); }
+        body:not(.framed) #stage > svg:first-of-type { filter: invert(1) hue-rotate(180deg); }
       }
-      #stage { flex: 1; min-height: 0; position: relative; background: light-dark(#fff, #000); border-block: 1px solid var(--line); touch-action: none; cursor: crosshair; overflow: hidden; }
+      #stage { flex: 1; min-height: 0; position: relative; background: light-dark(#fff, #000); border-block: 1px solid var(--line); touch-action: none; cursor: crosshair; overflow: hidden; user-select: none; }
       /* 拡大と移動は、レイヤーの大きさと位置で行う（main.ts の zoomAt が --z --x --y を書く） */
       #stage > svg { position: absolute; left: var(--x, 0px); top: var(--y, 0px); width: calc(100% * var(--z, 1)); height: calc(100% * var(--z, 1)); }
+      /* 枠：アプリの画面を iframe で並べる。図と赤ペンはその上に重なる（中身は main.ts の renderFrames が作る） */
+      #frames { position: absolute; inset: 0; display: flex; gap: 8px; background: var(--bar); }
+      #frames > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+      #frames section { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; }
+      #frames b { padding: 4px 10px; font-size: 13px; color: #fff; background: #222; }
+      #frames b[data-lost]::after { content: '外れた図 ' attr(data-lost); float: right; font-weight: normal; color: #fca5a5; }
+      #frames iframe { flex: 1; width: 100%; border: 0; }
+      body:not(.framed) :is(#frames, .seg .framed-only) { display: none; }
+      /* 「操作」を選んでいる間は、図の層を素通しにして、下の画面をそのまま触れるようにする */
+      #stage.hand { cursor: default; }
+      #stage.hand > svg { pointer-events: none; }
       #stage > p { margin: 0; padding: 40px; text-align: center; color: GrayText; cursor: default; }
       .text-entry { position: absolute; z-index: 1; transform: translateY(-50%); margin-left: -3px; padding: 0 2px; min-width: 8em; font-family: sans-serif; font-weight: bold; background: none; border: 1px dashed currentColor; }
 
@@ -60,6 +72,7 @@
   <body>
     <form id="tools">
       <fieldset class="seg" aria-label="ツール">
+        <label title="操作" class="framed-only"><input type="radio" name="tool" value="hand" aria-label="操作" /><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 3l10 7-4.5 1 2.5 5-2 1-2.5-5L5 15z"/></svg></label>
         <label title="ペン"><input type="radio" name="tool" value="path" aria-label="ペン" checked /><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 17l1-4L14 3l3 3L7 16z M12 5l3 3"/></svg></label>
         <label title="楕円"><input type="radio" name="tool" value="ellipse" aria-label="楕円" /><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><ellipse cx="10" cy="10" rx="7.5" ry="5.5"/></svg></label>
         <label title="四角"><input type="radio" name="tool" value="rect" aria-label="四角" /><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="11" rx="1"/></svg></label>
