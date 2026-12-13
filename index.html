@@ -46,9 +46,18 @@
       #frames { position: absolute; inset: 0; display: flex; gap: 8px; background: var(--bar); }
       #frames > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
       #frames section { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; }
-      #frames b { padding: 4px 10px; font-size: 13px; color: #fff; background: #222; }
+      #frames b { padding: 4px 10px; font-size: 13px; line-height: 20px; color: #fff; background: #222; }
       #frames b[data-lost]::after { content: '外れた図 ' attr(data-lost); float: right; font-weight: normal; color: #fca5a5; }
       #frames iframe { flex: 1; width: 100%; border: 0; }
+      /* 端末：枠を端末の画面の大きさにして中央に置く。入りきらないときは、拡大率は変えずに（図とずれるので）画面を短くする。
+         ベゼルは影で描く。border にすると iframe の矩形が広がって、図の座標がずれる */
+      #frames section.device { background: light-dark(#e4e4e7, #09090b); }
+      #frames section.device b { margin-bottom: 28px; }
+      #frames section.device::after { content: ''; flex: 0 0 28px; }
+      #frames section.device iframe {
+        flex: 0 1 var(--h); min-height: 0; width: var(--w); max-width: calc(100% - 56px); margin: auto; background: #fff;
+        border-radius: 40px; box-shadow: 0 0 0 2px #52525b, 0 0 0 12px #18181b, 0 0 0 13px #52525b, 0 12px 32px 12px rgb(0 0 0 / 0.25);
+      }
       body:not(.framed) :is(#frames, .seg .framed-only) { display: none; }
       /* 「操作」を選んでいる間は、図の層を素通しにして、下の画面をそのまま触れるようにする */
       #stage.hand { cursor: default; }

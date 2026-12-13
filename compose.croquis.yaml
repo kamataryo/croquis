@@ -4,6 +4,8 @@
 #   docker compose -f docker-compose.yaml -f /path/to/croquis/compose.croquis.yaml up -d
 #   → http://localhost:<アプリのポート>/__croquis/#<n>
 #
+# このファイルの location を書き換えたあとは、--force-recreate を付ける（compose は configs の中身の変化では作り直さない）。
+#
 # 前提：サービス名が nginx、設定が /etc/nginx/nginx.conf、server の中に「location / {」がある。
 # アプリの設定ファイルは書き換えない。起動のときに写しを作り、「location / {」の前に include を差し込む。
 

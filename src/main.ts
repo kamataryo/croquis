@@ -39,7 +39,9 @@ const retitle = () => (document.title = (unseen ? '● ' : '') + title)
 // ---- 枠（アプリの画面を iframe で並べて、図と赤ペンをその上に重ねる）----
 
 // meta.json の frames。列ごとに幅（px。省くと残り全部）と、縦に積む枠を持つ
-type Frames = { base?: string; columns?: { width?: number; panes: { id?: string; title?: string; path: string }[] }[] }
+type Frames = { base?: string; columns?: { width?: number; panes: { id?: string; title?: string; path: string; device?: string }[] }[] }
+// 端末の画面の大きさ（CSS px）。枠をこの大きさにして、まわりにベゼルを描く
+const DEVICES: Record<string, [number, number]> = { phone: [390, 844], tablet: [820, 1180] }
 const framesEl = stage.appendChild(Object.assign(document.createElement('div'), { id: 'frames' }))
 const iframes = () => [...framesEl.querySelectorAll('iframe')]
 let framed = false
@@ -66,6 +68,9 @@ function renderFrames(f?: Frames) {
     frame.previousElementSibling!.textContent = frame.title = p.title ?? p.id
     // 行き先が変わった枠だけ移動する。中でユーザーが別のページへ進んでいても、meta が同じなら触らない
     if (frame.dataset.src !== p.src) frame.src = frame.dataset.src = p.src
+    const size = DEVICES[p.device ?? '']
+    frame.parentElement!.classList.toggle('device', !!size)
+    frame.style.cssText = size ? `--w: ${size[0]}px; --h: ${size[1]}px` : ''
   })
   if (framed === cols.length > 0) return
   framed = !framed
@@ -232,7 +237,7 @@ const setAttrs = (el: Element, attrs: Record<string, string | number>) => {
     if (el.getAttribute(k) !== t) el.setAttribute(k, t)
   }
 }
-const stageRect = (f: HTMLIFrameElement): Rect => {
+const stageRect = (f: Element): Rect => {
   const s = stage.getBoundingClientRect(), r = f.getBoundingClientRect()
   return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height }
 }
@@ -247,7 +252,9 @@ function place() {
   const rects = new Map<string, Rect>()
   for (const [id, f] of frames) rects.set(id, stageRect(f))
   for (const [id, clip] of clips) {
-    const r = rects.get(id)
+    // 端末の枠では、ベゼルの外の余白まで図を出せるようにする（画面の横に注記を置ける）
+    const f = frames.get(id)
+    const r = f?.parentElement!.classList.contains('device') ? stageRect(f.parentElement!) : rects.get(id)
     if (r) setAttrs(clip, { x: r.x, y: r.y, width: r.w, height: r.h })
   }
 
